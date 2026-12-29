@@ -1,0 +1,353 @@
+//
+//  RockshotConfigurationDefaultDocument.swift
+//  Rockshot
+//
+/**
+ * [INPUT]: Depends on SimpleTOMLWriter, ScreenshotRoundedCorners, Capture/Recording preference option enums, and SandboxFileAccessManager.
+ * [OUTPUT]: RockshotConfigurationDefaultDocument.toml() generates the supported defaults for setup and reset.
+ * [POS]: Canonical TOML default snapshot builder in Services/Configuration, mirrored by RockshotConfigurationExporter.
+ * [PROTOCOL]: Update this header on change, then check GEMINI.md
+ */
+
+import AppKit
+import Foundation
+import RockshotMeasureCore
+
+@MainActor
+enum RockshotConfigurationDefaultDocument {
+  static func toml() -> String {
+    var writer = SimpleTOMLWriter()
+    writer.root("schema_version", 1)
+    writer.root("rockshot_min_version", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.20.0")
+
+    writeGeneral(&writer)
+    writeCapture(&writer)
+    writeRecording(&writer)
+    writeQuickAccess(&writer)
+    writeHistory(&writer)
+    writeCloud(&writer)
+    writeAnnotate(&writer)
+    writeShortcuts(&writer)
+
+    return writer.output
+  }
+
+  private static func writeGeneral(_ writer: inout SimpleTOMLWriter) {
+    writer.section("general")
+    writer.value("language", "system")
+    writer.value("appearance", "system")
+    writer.value("play_sounds", true)
+    writer.value("url_scheme_enabled", true)
+    writer.value("cli_enabled", true)
+    writer.value("show_menu_bar_icon", true)
+    writer.value("start_at_login", false)
+    writer.value("export_location", SandboxFileAccessManager.shared.defaultExportDirectory.path)
+
+    writer.section("diagnostics")
+    writer.value("enabled", true)
+    writer.value("retention_days", LogCleanupScheduler.defaultRetentionDays)
+  }
+
+  private static func writeCapture(_ writer: inout SimpleTOMLWriter) {
+    writer.section("capture")
+    writer.value("hide_desktop_icons", false)
+    writer.value("hide_desktop_widgets", false)
+
+    writer.section("capture.naming")
+    writer.value("screenshot_template", CaptureOutputKind.screenshot.defaultTemplate)
+    writer.value("recording_template", CaptureOutputKind.recording.defaultTemplate)
+
+    writer.section("capture.screenshot")
+    writer.value("format", ImageFormatOption.png.rawValue)
+    writer.value("lossy_quality", Double(ImageEncoderSupport.defaultLossyQuality))
+    writer.value("area_selection_style", AreaSelectionStyleOption.defaultValue.rawValue)
+    writer.value("clipboard_content", ClipboardImageContentOption.defaultValue.rawValue)
+    writer.value("include_rockshot", false)
+    writer.value("show_cursor", false)
+    writer.value("freeze_area", true)
+    writer.value("delayed_capture_seconds", CaptureDelayOption.defaultValue.seconds)
+    writer.value("show_selection_area_overlay", true)
+    writer.value("reverse_magnifier_zoom_direction", false)
+    writer.value("show_magnifier_by_default", false)
+    writer.value("show_magnifier_color_panel", true)
+    writer.value("magnifier_size", MagnifierSizeOption.defaultValue.rawValue)
+    writer.value("rounded_corners", ScreenshotRoundedCorners.defaultEnabled)
+    writer.value("include_window_shadow", WindowShadowPreference.defaultIncludeShadow)
+
+    writer.section("capture.scrolling")
+    writer.value("show_hints", true)
+
+    writer.section("capture.ocr")
+    writer.value("after_action", OCRAfterAction.defaultValue.rawValue)
+    writer.value("window_auto_copy", false)
+    writer.value("success_notification", true)
+    writer.value("selected_model", OCRModelSelection.builtIn.persistedValue)
+    writer.value("custom_models", "[]")
+
+    writer.section("capture.translate")
+    writer.value("primary_language", TranslationLanguage.defaultPrimaryIdentifier)
+    writer.value("secondary_language", TranslationLanguage.defaultSecondaryIdentifier)
+    writer.value("target_language", "")
+    writer.value("selected_engine", TranslationEngineSelection.freeGoogle.persistedValue)
+    writer.stringArray("enabled_engines", [TranslationEngineSelection.freeGoogle.persistedValue])
+    writer.value("presentation", TranslateCapturePresentation.defaultValue.rawValue)
+
+    writer.section("capture.object_cutout")
+    writer.value("auto_crop", true)
+
+    writeAfterCapture(&writer, type: .screenshot)
+    writeAfterCapture(&writer, type: .recording)
+  }
+
+  private static func writeRecording(_ writer: inout SimpleTOMLWriter) {
+    writer.section("recording")
+    writer.value("format", VideoFormat.mov.rawValue)
+    writer.value("quality", VideoQuality.high.rawValue)
+    writer.value("gif_quality", GIFQualityPreset.wechat.rawValue)
+    writer.value("max_resolution", RecordingMaxResolution.auto.rawValue)
+    writer.value("fps", 30)
+    writer.value("output_mode", RecordingOutputMode.video.rawValue)
+    writer.value("capture_system_audio", true)
+    writer.value("capture_microphone", true)
+    writer.value("microphone_device_id", "")
+    writer.value("remember_last_area", true)
+    writer.value("include_rockshot", false)
+    writer.value("show_cursor", true)
+    writer.value("studio_mode", true)
+    writer.value("highlight_clicks", false)
+    writer.value("show_keystrokes", false)
+    writer.value("video_editor_zoom_transition_duration", ZoomCalculator.defaultTransitionDuration)
+    writer.value("video_editor_auto_zoom", VideoEditorAutoPreparationPreferences.defaultAutoZoomEnabled)
+    writer.value("video_editor_auto_zoom_style", VideoEditorAutoPreparationPreferences.defaultAutoZoomStyle.rawValue)
+    writer.value("video_editor_default_zoom_level", Double(VideoEditorAutoPreparationPreferences.defaultAutoZoomStyle.baseZoom))
+    writer.value("video_editor_default_follow_speed", AutoFocusSettings.defaultFollowSpeed)
+    writer.value("video_editor_default_focus_margin", Double(AutoFocusSettings.defaultFocusMargin))
+    writer.value("video_editor_auto_captions", VideoEditorAutoPreparationPreferences.defaultAutoCaptionsEnabled)
+    writer.value("video_editor_caption_recognizer", CaptionRecognizerSelection.automatic.persistedValue)
+    writer.value("video_editor_caption_language", "")
+
+    writer.section("recording.mouse_highlight")
+    writer.value("size", 50)
+    writer.value("animation_duration", 0.7)
+    writer.value("color", RockshotConfigurationColor.hexString(from: MouseHighlightConfiguration.defaultHighlightColor))
+    writer.value("opacity", 0.5)
+    writer.value("ripple_count", 3)
+
+    writer.section("recording.keystrokes")
+    writer.value("font_size", Double(KeystrokeOverlayConfiguration.defaultFontSize))
+    writer.value("position", KeystrokeOverlayConfiguration.defaultPosition.rawValue)
+    writer.value("display_duration", KeystrokeOverlayConfiguration.defaultDisplayDuration)
+
+    writer.section("recording.annotation_shortcuts")
+    writer.value("modifier", RecordingAnnotationShortcutConfig.defaultModifier.rawValue)
+    writer.value("hold_duration", RecordingAnnotationShortcutConfig.defaultHoldDuration)
+  }
+
+  private static func writeQuickAccess(_ writer: inout SimpleTOMLWriter) {
+    writer.section("quick_access")
+    writer.value("enabled", true)
+    writer.value("play_sounds", true)
+    writer.value("open_in_finder_after_save", true)
+    writer.value("position", QuickAccessPosition.bottomRight.rawValue)
+    writer.value("auto_dismiss", true)
+    writer.value("auto_dismiss_delay", 10)
+    writer.value("pause_countdown_on_hover", true)
+    writer.value("overlay_scale", 1.0)
+    writer.value("drag_drop", true)
+    writer.value("two_finger_swipe_to_dismiss", true)
+    writer.value("swipe_toward_edge_collapses", false)
+    writer.value("swipe_sensitivity", 1.0)
+    writer.value("trackpad_swipe_mode", QuickAccessTrackpadSwipeMode.inverted.rawValue)
+    writer.value("pin_zoom_mode", QuickAccessPinZoomMode.defaultMode.rawValue)
+    writer.value("swipe_left_action", "dismiss")
+    writer.value("swipe_right_action", "dismiss")
+    writer.value("hide_card_when_window_open", true)
+    writer.value("animation_style", "slide")
+    writer.stringArray("actions_order", QuickAccessActionKind.defaultOrder.map(\.rawValue))
+    writer.stringArray("enabled_actions", QuickAccessActionKind.defaultEnabledActions.map(\.rawValue).sorted())
+
+    writer.section("quick_access.slots")
+    for slot in QuickAccessActionSlot.allCases {
+      writer.value(slot.configKey, QuickAccessActionSlot.defaultAssignments[slot]?.rawValue ?? "")
+    }
+  }
+
+  private static func writeHistory(_ writer: inout SimpleTOMLWriter) {
+    writer.section("history")
+    writer.value("enabled", true)
+    writer.value("retention_days", 30)
+    writer.value("max_count", 500)
+    writer.value("background_style", HistoryBackgroundStyle.defaultStyle.rawValue)
+    writer.value("open_on_launch", false)
+
+    writer.section("history.floating")
+    writer.value("enabled", true)
+    writer.value("position", HistoryPanelPosition.topCenter.rawValue)
+    writer.value("default_filter", "all")
+    writer.value("max_displayed_items", 10)
+    writer.value("scale", HistoryFloatingLayout.defaultScale)
+    writer.value("auto_clear_days", 0)
+  }
+
+  private static func writeCloud(_ writer: inout SimpleTOMLWriter) {
+    writer.section("cloud")
+    writer.value("provider", CloudProviderType.awsS3.rawValue)
+    writer.value("bucket", "")
+    writer.value("region", "us-east-1")
+    writer.value("endpoint", "")
+    writer.value("custom_domain", "")
+    writer.value("expire_time", CloudExpireTime.day7.rawValue)
+    writer.value("share_link_style", CloudShareLinkStyle.defaultStyle.rawValue)
+    writer.value("uploads_window_position", CloudUploadFloatingPosition.defaultPosition.rawValue)
+  }
+
+  private static func writeAnnotate(_ writer: inout SimpleTOMLWriter) {
+    writer.section("annotate")
+    writer.value("clipboard_image_open_behavior", AnnotateClipboardImageBehavior.ask.rawValue)
+    writer.value("default_tool", AnnotateToolPreference.fallbackTool.rawValue)
+    writer.value("remember_last_tool", false)
+    writer.value("show_ai_button", false)
+    writer.value("show_mode_switcher", false)
+    writer.value("show_sidebar_on_open", true)
+    writer.value("close_after_inline_copy", true)
+    writer.value("close_after_drag", true)
+    writer.value("bring_forward_after_drag", false)
+    writer.value("quick_properties_sync", true)
+    writer.value("combine_save_as_edit", true)
+    writer.value("auto_expand_canvas", true)
+    writer.value("crop_snap_to_edges", true)
+    writer.value("highlighter_text_snapping", true)
+    writer.value("scroll_wheel_adjust_enabled", true)
+    writer.value("measure_unit", MeasureUnit.points.rawValue)
+    writer.value("measure_axis", MeasureAxis.both.rawValue)
+    writer.stringArray("toolbar_pinned_slots", AnnotateToolbarLayout.default.rawIDs)
+    writer.stringArray("inline_toolbar_pinned_tools", InlineAnnotateToolbarLayout.default.rawIDs)
+    writer.stringArray("inline_toolbar_pinned_actions", InlineAnnotateToolbarLayout.default.actionRawIDs)
+    writer.value("inline_toolbar_side", InlineAreaVerticalSide.below.rawValue)
+
+    writer.section("annotate.ai")
+    writer.value("global_default_provider", AgentProviderSelection.automatic.persistedValue)
+    writer.value("provider", AgentProviderSelection.automatic.persistedValue)
+    writer.value("asr_align_words", true)
+    writer.value("asr_mirror_first", true)
+    writer.value("send_image", true)
+    writer.value("cli_timeout", AnnotateAgentAISettings.defaultCLITimeout)
+    for kind in AnnotateAgentCLIKind.allCases {
+      writer.value("\(kind.rawValue)_model", "")
+      writer.value("\(kind.rawValue)_effort", "")
+    }
+  }
+
+  private static func writeShortcuts(_ writer: inout SimpleTOMLWriter) {
+    writer.section("shortcuts")
+    writer.value("enabled", false)
+
+    for kind in GlobalShortcutKind.allCases {
+      writeGlobalShortcut(&writer, kind: kind)
+    }
+
+    writeOverlayShortcut(
+      &writer,
+      section: "shortcuts.overlay.area_application_capture",
+      shortcut: CaptureOverlayShortcutSettings.defaultApplicationCaptureShortcut
+    )
+    writeOverlayShortcut(
+      &writer,
+      section: "shortcuts.overlay.recording_application_capture",
+      shortcut: CaptureOverlayShortcutSettings.defaultRecordingApplicationCaptureShortcut
+    )
+
+    writer.section("shortcuts.quick_access.edit_latest_capture")
+    writer.value("enabled", false)
+    let defaultEditorShortcut = QuickAccessManager.defaultOpenEditorShortcut
+    writer.value("key", RockshotConfigurationShortcutCodec.exportKey(defaultEditorShortcut))
+    writer.stringArray("modifiers", RockshotConfigurationShortcutCodec.exportModifiers(defaultEditorShortcut))
+
+    writer.section("shortcuts.quick_access.card_actions")
+    writer.value("enabled", true)
+    for action in QuickAccessActionKind.defaultOrder {
+      writer.section("shortcuts.quick_access.card_actions.\(action.configKey)")
+      writer.value("enabled", true)
+      guard let shortcut = QuickAccessActionShortcutStore.defaultShortcuts[action] else {
+        writer.value("key", "")
+        writer.stringArray("modifiers", [])
+        continue
+      }
+      writer.value("key", RockshotConfigurationShortcutCodec.exportKey(shortcut))
+      writer.stringArray("modifiers", RockshotConfigurationShortcutCodec.exportModifiers(shortcut))
+    }
+
+    writer.section("shortcuts.annotate_tools")
+    writer.stringArray("disabled", [])
+    for tool in AnnotateShortcutManager.configurableTools {
+      writer.value(String(tool.rawValue), String(tool.defaultShortcut))
+    }
+
+    writer.section("shortcuts.annotate_actions")
+    writer.stringArray("disabled", [])
+    for kind in AnnotateActionShortcutKind.allCases {
+      writer.section("shortcuts.annotate_actions.\(kind.configKey)")
+      writer.value("enabled", true)
+      writeShortcutValues(&writer, shortcut: annotateActionShortcut(for: kind))
+    }
+
+    for kind in VideoEditorActionShortcutKind.allCases {
+      writer.section("shortcuts.video_editor.\(kind.configKey)")
+      writer.value("enabled", true)
+      writeShortcutValues(&writer, shortcut: VideoEditorShortcutManager.defaultShortcut(for: kind))
+    }
+  }
+
+  private static func writeAfterCapture(_ writer: inout SimpleTOMLWriter, type: CaptureType) {
+    writer.section("capture.after.\(type.rawValue)")
+    writer.value("save", true)
+    writer.value("quick_access", true)
+    writer.value("copy_file", true)
+    writer.value("open_annotate", false)
+  }
+
+  private static func writeGlobalShortcut(_ writer: inout SimpleTOMLWriter, kind: GlobalShortcutKind) {
+    writer.section("shortcuts.global.\(kind.configKey)")
+    writer.value("enabled", true)
+    writeShortcutValues(&writer, shortcut: globalShortcut(for: kind))
+  }
+
+  private static func writeOverlayShortcut(
+    _ writer: inout SimpleTOMLWriter,
+    section: String,
+    shortcut: CaptureOverlayShortcut
+  ) {
+    writer.section(section)
+    writer.value("enabled", true)
+    let shortcutConfig = ShortcutConfig(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers)
+    writeShortcutValues(&writer, shortcut: shortcutConfig)
+  }
+
+  private static func writeShortcutValues(_ writer: inout SimpleTOMLWriter, shortcut: ShortcutConfig?) {
+    guard let shortcut else {
+      writer.value("key", "")
+      writer.stringArray("modifiers", [])
+      return
+    }
+
+    writer.value("key", RockshotConfigurationShortcutCodec.exportKey(shortcut))
+    writer.stringArray("modifiers", RockshotConfigurationShortcutCodec.exportModifiers(shortcut))
+  }
+
+  private static func globalShortcut(for kind: GlobalShortcutKind) -> ShortcutConfig? {
+    KeyboardShortcutManager.defaultBinding(for: kind)
+  }
+
+  private static func annotateActionShortcut(for kind: AnnotateActionShortcutKind) -> ShortcutConfig? {
+    switch kind {
+    case .copyAndClose: return AnnotateShortcutManager.defaultCopyAndClose
+    case .toggleSidebar: return AnnotateShortcutManager.defaultToggleSidebar
+    case .togglePin: return AnnotateShortcutManager.defaultTogglePin
+    case .cloudUpload: return AnnotateShortcutManager.defaultCloudUpload
+    case .autoRedactSensitiveData: return AnnotateShortcutManager.defaultAutoRedactSensitiveData
+    case .autoTranslate: return AnnotateShortcutManager.defaultAutoTranslate
+    case .translateArea: return AnnotateShortcutManager.defaultTranslateArea
+    case .aiPrompt: return AnnotateShortcutManager.defaultAIPrompt
+    }
+  }
+}

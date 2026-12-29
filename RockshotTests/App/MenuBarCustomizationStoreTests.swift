@@ -1,0 +1,259 @@
+//
+//  MenuBarCustomizationStoreTests.swift
+//  RockshotTests
+//
+/**
+ * [INPUT]: 依赖 @testable import Rockshot 的 MenuBarCustomizationStore 与 MenuBarItemKind。
+ * [OUTPUT]: 提供 MenuBarCustomizationStoreTests，验证菜单栏排序、隐藏与图标样式持久化。
+ * [POS]: RockshotTests/App 的状态栏菜单自定义测试套件。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+
+import XCTest
+@testable import Rockshot
+
+@MainActor
+final class MenuBarCustomizationStoreTests: XCTestCase {
+  // Keep MainActor ObservableObjects alive for the test process; XCTest scope
+  // cleanup can crash while deinitializing app-level observable stores.
+  private static var retainedStores: [MenuBarCustomizationStore] = []
+
+  func testStore_usesDefaultOrderWithNothingHiddenAndDefaultIcon() {
+    let store = makeStore(defaults: makeIsolatedDefaults())
+
+    XCTAssertEqual(store.itemOrder, MenuBarItemKind.allCases.filter(\.isCustomizable))
+    XCTAssertTrue(store.hiddenItems.isEmpty)
+    XCTAssertEqual(store.iconStyle, .default)
+
+    for group in MenuBarItemGroup.allCases {
+      XCTAssertEqual(
+        store.orderedVisibleItems(for: group),
+        MenuBarItemKind.defaultOrder(for: group)
+      )
+    }
+  }
+
+  func testStore_filtersUnknownIdsAndAppendsMissingItems() {
+    let defaults = makeIsolatedDefaults()
+    defaults.set(
+      [
+        MenuBarItemKind.editVideo.rawValue,
+        "future-item",
+        MenuBarItemKind.captureArea.rawValue,
+        MenuBarItemKind.captureArea.rawValue,
+        "checkForUpdates",  // From older configurations.
+      ],
+      forKey: PreferencesKeys.menuBarItemOrder
+    )
+
+    let store = makeStore(defaults: defaults)
+
+    XCTAssertEqual(store.itemOrder.first, .editVideo)
+    XCTAssertEqual(store.itemOrder.count, MenuBarItemKind.allCases.filter(\.isCustomizable).count)
+    XCTAssertNil(MenuBarItemKind(rawValue: "checkForUpdates"))
+    XCTAssertTrue(store.itemOrder.contains(.captureOCR))  // missing items appended
+    // Relative order within a group is preserved even across groups in the flat list.
+    XCTAssertEqual(
+      store.orderedItems(for: .capture).first,
+      .captureArea
+    )
+  }
+
+  func testStore_hidingItemRemovesItFromVisibleItemsOnly() {
+    let defaults = makeIsolatedDefaults()
+    let store = makeStore(defaults: defaults)
+
+    store.setHidden(.captureArea, hidden: true)
+
+    XCTAssertTrue(store.isHidden(.captureArea))
+    XCTAssertFalse(store.orderedVisibleItems(for: .capture).contains(.captureArea))
+    XCTAssertTrue(store.orderedItems(for: .capture).contains(.captureArea))
+
+    store.setHidden(.captureArea, hidden: false)
+
+    XCTAssertFalse(store.isHidden(.captureArea))
+    XCTAssertTrue(store.orderedVisibleItems(for: .capture).contains(.captureArea))
+  }
+
+  func testStore_hidingPinnedEntryIsIgnored() {
+    let defaults = makeIsolatedDefaults()
+    defaults.set(
+      ["quit", "preferences", "captureArea"],
+      forKey: PreferencesKeys.menuBarHiddenItems
+    )
+
+    let store = makeStore(defaults: defaults)
+
+    XCTAssertEqual(store.hiddenItems, [.captureArea])
+  }
+
+  func testStore_dropsLegacyUpdateItemWithoutLosingOtherSettings() {
+    let defaults = makeIsolatedDefaults()
+    defaults.set(["checkForUpdates", "captureArea"], forKey: PreferencesKeys.menuBarHiddenItems)
+    let store = makeStore(defaults: defaults)
+    XCTAssertEqual(store.hiddenItems, [.captureArea])
+    store.setHidden(.recordScreen, hidden: true)
+    XCTAssertEqual(defaults.stringArray(forKey: PreferencesKeys.menuBarHiddenItems), ["captureArea", "recordScreen"])
+  }
+
+  func testStore_persistsHiddenItemsAcrossInstances() {
+    let defaults = makeIsolatedDefaults()
+    let store = makeStore(defaults: defaults)
+
+    store.setHidden(.openHistory, hidden: true)
+    store.setHidden(.recordScreen, hidden: true)
+
+    let reloaded = makeStore(defaults: defaults)
+    XCTAssertEqual(reloaded.hiddenItems, [.openHistory, .recordScreen])
+    XCTAssertFalse(reloaded.orderedVisibleItems(for: .tools).contains(.openHistory))
+    XCTAssertFalse(reloaded.orderedVisibleItems(for: .recording).contains(.recordScreen))
+  }
+
+  func testStore_moveItemReordersWithinGroupOnly() {
+    let defaults = makeIsolatedDefaults()
+    let store = makeStore(defaults: defaults)
+    let captureBefore = store.orderedItems(for: .capture)
+    let toolsBefore = store.orderedItems(for: .tools)
+
+    // Move first capture item to the end of the capture group.
+    store.moveItem(from: IndexSet(integer: 0), to: captureBefore.count, in: .capture)
+
+    let captureAfter = store.orderedItems(for: .capture)
+    XCTAssertEqual(captureAfter.last, captureBefore.first)
+    XCTAssertEqual(Array(captureAfter.dropLast()), Array(captureBefore.dropFirst()))
+    XCTAssertEqual(store.orderedItems(for: .tools), toolsBefore)
+  }
+
+  func testStore_moveItemHandlesHiddenItemsInIndexMath() {
+    let defaults = makeIsolatedDefaults()
+    let store = makeStore(defaults: defaults)
+    store.setHidden(.captureAreaAnnotate, hidden: true)  // index 1 in capture group
+
+    // Move captureArea (index 0) past captureFullscreen — indices address the
+    // full group list including the hidden row, matching the settings UI.
+    store.moveItem(from: IndexSet(integer: 0), to: 3, in: .capture)
+
+    let captureOrder = store.orderedItems(for: .capture)
+    XCTAssertEqual(
+      captureOrder,
+      [.captureAreaAnnotate, .capturePin, .captureArea, .captureApplication, .captureFullscreen,
+       .captureActiveWindow, .scrollingCapture, .captureOCR, .captureTranslate, .captureSmartElement,
+       .captureDelayed, .captureDelayedFullscreen, .automations]
+    )
+    XCTAssertFalse(captureOrder.contains(.captureObjectCutout), "Retired objectCutout must be hidden from menu bar")
+    XCTAssertTrue(store.isHidden(.captureAreaAnnotate))
+  }
+
+  func testStore_resetToDefaultsRestoresOrderVisibilityAndIcon() {
+    let defaults = makeIsolatedDefaults()
+    let store = makeStore(defaults: defaults)
+    store.setHidden(.captureArea, hidden: true)
+    store.moveItem(from: IndexSet(integer: 0), to: 2, in: .capture)
+    store.setIconStyle(.scissors)
+
+    store.resetToDefaults()
+
+    XCTAssertEqual(store.itemOrder, MenuBarItemKind.allCases.filter(\.isCustomizable))
+    XCTAssertTrue(store.hiddenItems.isEmpty)
+    XCTAssertEqual(store.iconStyle, .default)
+  }
+
+  func testStore_applyConfigurationNormalizesImportedValues() {
+    let defaults = makeIsolatedDefaults()
+    let store = makeStore(defaults: defaults)
+
+    store.applyConfiguration(
+      order: [.shortcutList, .captureOCR],
+      hiddenItems: [.captureOCR],
+      iconStyle: .cameraFill,
+      showItemIcons: true
+    )
+
+    XCTAssertTrue(store.showItemIcons)
+    XCTAssertEqual(store.orderedItems(for: .tools).first, .shortcutList)
+    XCTAssertEqual(store.orderedItems(for: .capture).first, .captureOCR)
+    XCTAssertTrue(store.isHidden(.captureOCR))
+    XCTAssertEqual(store.iconStyle, .cameraFill)
+    XCTAssertEqual(store.itemOrder.count, MenuBarItemKind.allCases.filter(\.isCustomizable).count)
+  }
+
+  func testStore_iconStyleFallsBackToDefaultForUnknownRawValue() {
+    let defaults = makeIsolatedDefaults()
+    defaults.set("future-style", forKey: PreferencesKeys.menuBarIconStyle)
+
+    let store = makeStore(defaults: defaults)
+
+    XCTAssertEqual(store.iconStyle, .default)
+  }
+
+  func testStore_persistsIconStyleAcrossInstances() {
+    let defaults = makeIsolatedDefaults()
+    let store = makeStore(defaults: defaults)
+
+    store.setIconStyle(.cameraViewfinder)
+
+    let reloaded = makeStore(defaults: defaults)
+    XCTAssertEqual(reloaded.iconStyle, .cameraViewfinder)
+  }
+
+  func testStore_showItemIconsDefaultsToOff() {
+    let store = makeStore(defaults: makeIsolatedDefaults())
+
+    XCTAssertFalse(store.showItemIcons, "macOS 27 hides menu icons by default; the opt-in starts off")
+  }
+
+  func testStore_persistsShowItemIconsAcrossInstances() {
+    let defaults = makeIsolatedDefaults()
+    let store = makeStore(defaults: defaults)
+
+    store.setShowItemIcons(true)
+
+    let reloaded = makeStore(defaults: defaults)
+    XCTAssertTrue(reloaded.showItemIcons)
+  }
+
+  func testStore_resetToDefaultsTurnsShowItemIconsOff() {
+    let store = makeStore(defaults: makeIsolatedDefaults())
+    store.setShowItemIcons(true)
+
+    store.resetToDefaults()
+
+    XCTAssertFalse(store.showItemIcons)
+  }
+
+  func testComposerMenuBarItemsBelongToToolsGroup() {
+    XCTAssertEqual(MenuBarItemKind.sliceLongImage.group, .tools)
+    XCTAssertEqual(MenuBarItemKind.composeBento.group, .tools)
+    XCTAssertEqual(MenuBarItemKind.sliceLongImage.systemImage, "scissors")
+    XCTAssertEqual(MenuBarItemKind.composeBento.systemImage, "square.grid.2x2")
+    XCTAssertFalse(MenuBarItemKind.sliceLongImage.settingsTitle.isEmpty)
+    XCTAssertFalse(MenuBarItemKind.composeBento.settingsTitle.isEmpty)
+  }
+
+  func testPrimaryMenuBarItems_keepTopLevelCompactAndFoldSecondaryTools() {
+    let primary = MenuBarItemKind.allCases.filter(\.isPrimaryMenuItem)
+    XCTAssertEqual(
+      Set(primary),
+      [.captureArea, .scrollingCapture, .captureOCR, .captureTranslate, .automations,
+       .recordScreen, .openClipboard, .openAnnotate, .composeBento]
+    )
+    XCTAssertFalse(MenuBarItemKind.openHistory.isPrimaryMenuItem)
+    XCTAssertFalse(MenuBarItemKind.captureDelayed.isPrimaryMenuItem)
+    XCTAssertFalse(MenuBarItemKind.pickColor.isPrimaryMenuItem)
+  }
+
+  // MARK: - Helpers
+
+  private func makeIsolatedDefaults() -> UserDefaults {
+    let suiteName = "RockshotTests.MenuBar.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defaults.removePersistentDomain(forName: suiteName)
+    return defaults
+  }
+
+  private func makeStore(defaults: UserDefaults) -> MenuBarCustomizationStore {
+    let store = MenuBarCustomizationStore(defaults: defaults)
+    Self.retainedStores.append(store)
+    return store
+  }
+}
